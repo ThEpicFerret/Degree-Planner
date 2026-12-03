@@ -95,6 +95,7 @@ export interface DegreeTemplate {
   "semester-names"?: Record<string, string>;
   definedMandatoryCourseIds?: string[]; // New field for the independent list of mandatory courses
   lockedSemesters?: Record<string, boolean>; // Finalized / locked semesters map
+  summerSemesters?: Record<string, boolean>; // Optional summer semesters map
 }
 
 export interface DegreesFileStructure {

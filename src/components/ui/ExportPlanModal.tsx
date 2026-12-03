@@ -5,6 +5,7 @@ import { sortSemesterEntries, SEMESTER_0_NAME } from '../../utils/hebrewUtils';
 import { calculateAllAverages } from '../../utils/averageCalculator';
 import { calculateAllWeeklyHours } from '../../utils/hoursCalculator';
 import { evaluateRule } from '../../utils/ruleEvaluator';
+import { isOfferedInSummer } from '../../utils/semesterOffering';
 
 interface ExportPlanModalProps {
   isOpen: boolean;
@@ -13,6 +14,7 @@ interface ExportPlanModalProps {
   allCourses: RawCourseData[];
   grades: Record<string, string>;
   lockedSemesters?: Record<string, boolean>;
+  summerSemesters?: Record<string, boolean>;
   classificationCredits?: Record<string, number>;
   classificationChecked?: Record<string, boolean>;
   globalRules?: DegreeRule[];
@@ -71,6 +73,7 @@ export const ExportPlanModal: React.FC<ExportPlanModalProps> = ({
   degreeTemplate,
   allCourses,
   grades,
+  summerSemesters,
   classificationCredits,
   classificationChecked,
   globalRules,
@@ -681,20 +684,53 @@ export const ExportPlanModal: React.FC<ExportPlanModalProps> = ({
       // 6. Draw Semesters from Right to Left
       sortedSemesters.forEach(([semName, cids], colIndex) => {
         const xPos = totalWidth - padding - (colIndex + 1) * colWidth - colIndex * colGap;
+        const isSummer = semName !== SEMESTER_0_NAME && Boolean(summerSemesters?.[semName]);
+
+        // Determine if any courses in this summer semester are NOT offered in summer
+        let summerMismatchCount = 0;
+        if (isSummer) {
+          cids.forEach(cid => {
+            if (cid === 'bonus_credits') return;
+            const course = effectiveAllCourses.find(c => c._id === cid || c._id === cid.replace(/^0+/, '') || ('0' + c._id) === cid);
+            if (course && isOfferedInSummer(course.semesters || course.semester) === false) {
+              summerMismatchCount += 1;
+            }
+          });
+        }
+
+        // Draw summer column outline if summer semester
+        if (isSummer) {
+          const colOutlineHeight = titleHeight + Math.max(1, cids.length) * (cardHeight + cardGap) + 6;
+          ctx.save();
+          ctx.strokeStyle = summerMismatchCount > 0 ? '#ef4444' : '#f59e0b';
+          ctx.lineWidth = summerMismatchCount > 0 ? 3 : 2;
+          if (summerMismatchCount === 0) {
+            ctx.setLineDash([6, 4]);
+          }
+          ctx.beginPath();
+          ctx.roundRect(xPos - 6, semestersStartY - 6, colWidth + 12, colOutlineHeight, 12);
+          ctx.stroke();
+          ctx.restore();
+        }
 
         // Semester Header
         const semCredits = semesterCalculations[semName]?.totalCredits || 0;
         const semHours = weeklyHoursCalculations[semName]?.totalHours || 0;
         ctx.direction = 'rtl';
         ctx.textAlign = 'right';
-        ctx.fillStyle = semName === SEMESTER_0_NAME ? '#059669' : '#2563eb'; // emerald-600 or blue-600
+        ctx.fillStyle = semName === SEMESTER_0_NAME
+          ? '#059669'
+          : isSummer
+          ? (summerMismatchCount > 0 ? '#dc2626' : '#d97706')
+          : '#2563eb'; // emerald-600, red-600/amber-600 for summer, or blue-600
         ctx.beginPath();
         ctx.roundRect(xPos, semestersStartY, colWidth, titleHeight - 6, 8);
         ctx.fill();
 
         ctx.fillStyle = '#ffffff';
         ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
-        ctx.fillText(semName, xPos + colWidth - 12, semestersStartY + 24);
+        const displaySemTitle = isSummer ? `☀️ ${semName} (קיץ)` : semName;
+        ctx.fillText(displaySemTitle, xPos + colWidth - 12, semestersStartY + 24);
 
         ctx.textAlign = 'left';
         ctx.direction = 'ltr';
@@ -710,15 +746,16 @@ export const ExportPlanModal: React.FC<ExportPlanModalProps> = ({
           const course = effectiveAllCourses.find(c => c._id === cid || c._id === cid.replace(/^0+/, '') || ('0' + c._id) === cid);
           const grade = grades[cid];
           const isBonus = cid === 'bonus_credits';
+          const isCourseSummerMismatch = isSummer && !isBonus && Boolean(course && isOfferedInSummer(course.semesters || course.semester) === false);
 
           // Card background
-          ctx.fillStyle = '#ffffff';
+          ctx.fillStyle = isCourseSummerMismatch ? '#fef2f2' : '#ffffff';
           ctx.beginPath();
           ctx.roundRect(xPos, cardY, colWidth, cardHeight, 8);
           ctx.fill();
 
-          ctx.strokeStyle = isBonus ? '#10b981' : '#e2e8f0';
-          ctx.lineWidth = isBonus ? 2 : 1.5;
+          ctx.strokeStyle = isCourseSummerMismatch ? '#ef4444' : (isBonus ? '#10b981' : '#e2e8f0');
+          ctx.lineWidth = isCourseSummerMismatch ? 2.5 : (isBonus ? 2 : 1.5);
           ctx.stroke();
 
           // Card content
@@ -747,6 +784,12 @@ export const ExportPlanModal: React.FC<ExportPlanModalProps> = ({
                 : (course?.credits ?? '-'));
           const crText = `נק״ז: ${courseCredits}`;
           ctx.fillText(crText, xPos + colWidth - 12, cardY + 68);
+
+          if (isCourseSummerMismatch) {
+            ctx.fillStyle = '#dc2626';
+            ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+            ctx.fillText('⚠️ לא מוצע בקיץ', xPos + colWidth - 12, cardY + 90);
+          }
 
           // Grade badge / Input display
           if (grade) {

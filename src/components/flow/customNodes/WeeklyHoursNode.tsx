@@ -7,10 +7,11 @@ import { sortSemesterEntries } from '../../../utils/hebrewUtils';
 export interface WeeklyHoursNodeData extends Record<string, unknown> {
   currentTemplate: DegreeTemplate | undefined;
   allCourses: RawCourseData[];
+  summerSemesters?: Record<string, boolean>;
 }
 
 const WeeklyHoursNode: React.FC<NodeProps<RFNode<WeeklyHoursNodeData>>> = ({ data }) => {
-  const { currentTemplate, allCourses } = data;
+  const { currentTemplate, allCourses, summerSemesters } = data;
   const [isExpanded, setIsExpanded] = useState(true);
 
   const { overallTotalHours, overallAverageHours, semesterCalculations } = useMemo(() => {
@@ -60,7 +61,7 @@ const WeeklyHoursNode: React.FC<NodeProps<RFNode<WeeklyHoursNodeData>>> = ({ dat
                 className="flex justify-between items-center text-xs py-1 px-2 rounded bg-white/50 dark:bg-gray-900/40 border-b border-gray-200/60 dark:border-gray-700/60 last:border-b-0"
               >
                 <span className="font-medium text-gray-700 dark:text-gray-300 truncate ml-2">
-                  {semesterKey}:
+                  {summerSemesters?.[semesterKey] ? `☀️ ${semesterKey} (קיץ)` : semesterKey}:
                 </span>
                 <div className="flex items-center gap-2">
                   <span className="text-[11px] text-gray-500 dark:text-gray-400">

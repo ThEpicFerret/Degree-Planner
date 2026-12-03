@@ -1,6 +1,7 @@
 import React from 'react';
 import { NodeProps, Node as RFNode } from '@xyflow/react';
 import { SemesterTitleNodeData } from '../../../types/flow';
+import { SEMESTER_0_NAME } from '../../../utils/hebrewUtils';
 
 const TrashIcon = () => (
   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" className="w-3 h-3">
@@ -21,7 +22,17 @@ const SemesterTitleNode: React.FC<NodeProps<RFNode<SemesterTitleNodeData, 'semes
     }
   };
 
+  const handleToggleSummer = () => {
+    if (data.onToggleSummer) {
+      data.onToggleSummer(data.semesterKey);
+    }
+  };
+
   const isLocked = Boolean(data.isLocked);
+  const isSemester0 = data.semesterKey === SEMESTER_0_NAME || data.semesterKey.includes('סמסטר 0');
+  const isSummer = !isSemester0 && Boolean(data.isSummer);
+  const summerMismatchCount = isSummer ? (data.summerMismatchCount || 0) : 0;
+  const hasSummerMismatch = isSummer && summerMismatchCount > 0;
   const credits = data.credits !== undefined ? Number(data.credits) : 0;
   const weeklyHours = data.weeklyHours !== undefined ? Number(data.weeklyHours) : 0;
 
@@ -31,22 +42,66 @@ const SemesterTitleNode: React.FC<NodeProps<RFNode<SemesterTitleNodeData, 'semes
   return (
     <div 
       dir="rtl"
-      className={`semester-title-node p-1 w-[260px] text-center select-none pointer-events-none relative transition-colors duration-200 ${
-        isLocked
+      className={`semester-title-node p-1.5 w-[268px] text-center select-none pointer-events-none relative transition-colors duration-200 rounded-xl ${
+        hasSummerMismatch
+          ? '!text-red-700 dark:!text-red-300'
+          : isSummer
+          ? '!text-amber-700 dark:!text-amber-300'
+          : isLocked
           ? '!text-emerald-700 dark:!text-emerald-300'
           : '!text-gray-700 dark:!text-gray-200'
       }`}
     >
-      <div className="flex flex-col items-center justify-center gap-1">
-        <div className="flex items-center justify-center gap-1.5 flex-wrap">
-          <span className="!text-lg font-semibold">{data.title}</span>
+      {/* Full-column visual outline when this semester is a Summer semester */}
+      {isSummer && (
+        <div
+          className={`pointer-events-none absolute -top-1.5 -right-2.5 -left-2.5 rounded-2xl transition-all duration-200 ${
+            hasSummerMismatch
+              ? 'border-2 border-red-500 dark:border-red-400 ring-2 ring-red-500/45 bg-red-500/[0.04] dark:bg-red-500/[0.08] shadow-[0_0_20px_rgba(239,68,68,0.28)]'
+              : 'border-2 border-dashed border-amber-400/85 dark:border-amber-500/70 bg-amber-400/[0.04] dark:bg-amber-400/[0.06]'
+          }`}
+          style={{
+            height: `${data.columnOutlineHeight || 220}px`,
+          }}
+        />
+      )}
+
+      <div className="relative flex flex-col items-center justify-center gap-1">
+        <div className="flex items-center justify-center gap-1 flex-wrap">
+          <span className="!text-base font-bold flex items-center gap-1">
+            {isSummer && <span title="סמסטר קיץ">☀️</span>}
+            <span>{data.title}</span>
+          </span>
+
+          {/* Summer Semester Toggle Button (optional for any non-Semester-0 column) */}
+          {!isSemester0 && data.onToggleSummer && (
+            <button
+              type="button"
+              onClick={handleToggleSummer}
+              className={`pointer-events-auto px-1.5 py-0.5 text-[11px] rounded-full flex items-center gap-0.5 shadow-sm transition-all duration-150 active:scale-95 ${
+                isSummer
+                  ? hasSummerMismatch
+                    ? 'bg-red-600 hover:bg-red-700 text-white font-bold ring-2 ring-red-300/70'
+                    : 'bg-amber-500 hover:bg-amber-600 text-white font-bold ring-2 ring-amber-300/70'
+                  : 'bg-gray-200 dark:bg-gray-700 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-gray-700 dark:text-gray-300'
+              }`}
+              title={
+                isSummer
+                  ? 'סמסטר קיץ פעיל - לחץ להחזרה לסמסטר רגיל'
+                  : 'הגדר סמסטר זה כסמסטר קיץ (אופציונלי)'
+              }
+              aria-label={isSummer ? 'בטל סמסטר קיץ' : 'הגדר כסמסטר קיץ'}
+            >
+              <span>{isSummer ? '☀️ קיץ' : '☀️'}</span>
+            </button>
+          )}
 
           {/* Lock / Unlock Toggle Button */}
           {data.onToggleLock && (
             <button
               type="button"
               onClick={handleToggleLock}
-              className={`pointer-events-auto px-1.5 py-0.5 text-xs rounded-full flex items-center gap-1 shadow-sm transition-all duration-150 active:scale-95 ${
+              className={`pointer-events-auto px-1.5 py-0.5 text-[11px] rounded-full flex items-center gap-0.5 shadow-sm transition-all duration-150 active:scale-95 ${
                 isLocked
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-bold ring-2 ring-emerald-300/60'
                   : 'bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300'
@@ -61,7 +116,7 @@ const SemesterTitleNode: React.FC<NodeProps<RFNode<SemesterTitleNodeData, 'semes
           {data.isEmpty && !isLocked && data.onRemoveSemester && (
             <button
               onClick={handleRemoveClick}
-              className="pointer-events-auto mr-1 p-1 text-xs bg-red-500 hover:bg-red-600 text-white rounded-full w-5 h-5 flex items-center justify-center transition-colors duration-150"
+              className="pointer-events-auto mr-0.5 p-1 text-xs bg-red-500 hover:bg-red-600 text-white rounded-full w-5 h-5 flex items-center justify-center transition-colors duration-150"
               title={`מחק ${data.title}`}
               aria-label={`מחק ${data.title}`}
             >
@@ -71,7 +126,7 @@ const SemesterTitleNode: React.FC<NodeProps<RFNode<SemesterTitleNodeData, 'semes
         </div>
 
         {/* Semester Points & Weekly Hours Summary */}
-        <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold">
+        <div className="flex items-center justify-center gap-1.5 text-[11px] font-bold flex-wrap">
           <span
             className="px-2 py-0.5 rounded-full bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-200 border border-blue-300 dark:border-blue-700 shadow-xs"
             title="סך נקודות זכות (נק״ז) לסמסטר זה"
@@ -85,9 +140,24 @@ const SemesterTitleNode: React.FC<NodeProps<RFNode<SemesterTitleNodeData, 'semes
             {formatHours(weeklyHours)} ש״ש
           </span>
         </div>
+
+        {/* Summer Mismatch Warning Banner */}
+        {hasSummerMismatch && (
+          <div
+            className="pointer-events-auto px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold shadow-sm border border-red-700 flex items-center gap-1"
+            title="בסמסטר קיץ זה משובצים קורסים שאינם מוצעים בקיץ לפי הנתונים הזמינים"
+          >
+            <span>⚠️</span>
+            <span>
+              {summerMismatchCount === 1
+                ? 'קורס 1 אינו מוצע בקיץ'
+                : `${summerMismatchCount} קורסים אינם מוצעים בקיץ`}
+            </span>
+          </div>
+        )}
       </div>
     </div>
   );
 };
 
-export default SemesterTitleNode;   
+export default SemesterTitleNode;

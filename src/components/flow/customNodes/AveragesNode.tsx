@@ -8,10 +8,11 @@ export interface AveragesNodeData extends Record<string, unknown> {
   currentTemplate: DegreeTemplate | undefined;
   allCourses: RawCourseData[];
   grades: Record<string, string>;
+  summerSemesters?: Record<string, boolean>;
 }
 
 const AveragesNode: React.FC<NodeProps<RFNode<AveragesNodeData>>> = ({ data }) => {
-  const { currentTemplate, allCourses, grades } = data;
+  const { currentTemplate, allCourses, grades, summerSemesters } = data;
   const [isExpanded, setIsExpanded] = useState(true);
 
   const { overallAverage, semesterCalculations } = useMemo(() => {
@@ -72,7 +73,7 @@ const AveragesNode: React.FC<NodeProps<RFNode<AveragesNodeData>>> = ({ data }) =
                 className="flex justify-between items-center text-xs py-1 px-2 rounded bg-white/50 dark:bg-gray-900/40 border-b border-gray-200/60 dark:border-gray-700/60 last:border-b-0"
               >
                 <span className="font-medium text-gray-700 dark:text-gray-300 truncate ml-2">
-                  {semesterKey}:
+                  {summerSemesters?.[semesterKey] ? `☀️ ${semesterKey} (קיץ)` : semesterKey}:
                 </span>
                 <div className="flex items-center gap-3">
                   <span className="text-gray-500 dark:text-gray-400 text-xs">

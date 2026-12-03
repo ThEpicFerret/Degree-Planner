@@ -9,6 +9,7 @@ export interface StoredPlan {
   classificationCredits: Record<string, number>;
   binaryStates?: Record<string, boolean>;
   lockedSemesters?: Record<string, boolean>;
+  summerSemesters?: Record<string, boolean>;
   timestamp?: number;
   lastSaved?: string; 
 }
@@ -46,7 +47,8 @@ export function savePlan(
   classificationChecked: Record<string, boolean>,
   classificationCredits: Record<string, number>,
   binaryStates: Record<string, boolean>,
-  lockedSemesters?: Record<string, boolean>
+  lockedSemesters?: Record<string, boolean>,
+  summerSemesters?: Record<string, boolean>
 ): void {
   // Refuse to overwrite local storage if regular semesters have 0 courses
   const countRegularCourses = (semMap?: Record<string, string[]>): number => {
@@ -69,6 +71,7 @@ export function savePlan(
     classificationCredits: classificationCredits,
     binaryStates: binaryStates,
     lockedSemesters: lockedSemesters,
+    summerSemesters: summerSemesters,
     timestamp: Date.now(),
     lastSaved: new Date().toISOString(),
   };

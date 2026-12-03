@@ -27,7 +27,7 @@ import AveragesNode from './customNodes/AveragesNode';
 import WeeklyHoursNode from './customNodes/WeeklyHoursNode';
 import { parseCourseHours } from '../../utils/hoursCalculator';
 import { calculateEarliestSemester } from '../../utils/earliestSemesterCalculator';
-import { checkSeasonMismatch } from '../../utils/semesterOffering';
+import { checkSeasonMismatch, isOfferedInSummer } from '../../utils/semesterOffering';
 import { matchesCourseQuery } from '../../utils/courseSearch';
 import { CourseSelectionModal } from '../../components/ui/CourseSelectionModal';
 import { fetchAllCourses, fetchDegreeTemplates, getDefaultDegreesData } from '../../utils/dataLoader';
@@ -36,7 +36,7 @@ import { CourseNodeData, RuleNodeData } from '../../types/flow';
 import { evaluateRule } from '../../utils/ruleEvaluator';
 import { savePlan, loadPlan, StoredPlan } from '../../utils/planStorage';
 import { useTheme } from '../../hooks/useTheme';
-import { numberToHebrewLetter, sortSemesterEntries, SEMESTER_0_NAME, getSemesterOrderIndex } from '../../utils/hebrewUtils';
+import { numberToHebrewLetter, sortSemesterEntries, SEMESTER_0_NAME } from '../../utils/hebrewUtils';
 import { checkPrerequisites, getEquivalentCourses, PrereqStatus } from '../../utils/prerequisiteChecker';
 import { CourseDetailModal } from '../../components/ui/CourseDetailModal';
 import { HelpModal } from '../ui/HelpModal';
@@ -80,7 +80,7 @@ const HORIZONTAL_SPACING_RULE_GROUPS = 45; // Smaller spacing between rule group
 const SEMESTER_TOP_MARGIN = 120;
 const ADD_SEMESTER_NODE_ID = 'add-new-semester-button';
 const MAX_SEMESTERS = 16;
-const SEMESTER_TITLE_HEIGHT = 56;
+const SEMESTER_TITLE_HEIGHT = 96;
 const MANDATORY_COURSES_LIST_KEY = "רשימת קורסי חובה";
 const CONSOLIDATED_RULES_NODE_ID = 'consolidated-rules-node';
 const GLOBAL_RULES_NODE_ID_PREFIX = 'global-rule-';
@@ -93,6 +93,8 @@ type ImportedPlan = {
   classificationChecked: Record<string, boolean>;
   classificationCredits: Record<string, number>;
   binaryStates: Record<string, boolean>;
+  lockedSemesters?: Record<string, boolean>;
+  summerSemesters?: Record<string, boolean>;
   exportDate?: string;
 };
 
@@ -330,6 +332,8 @@ const normalizeImportedPlan = (value: unknown): ImportedPlan | null => {
   const classificationChecked = getBooleanRecord(container.classificationChecked) || {};
   const classificationCredits = getNumberRecord(container.classificationCredits) || {};
   const binaryStates = getBooleanRecord(container.binaryStates) || {};
+  const lockedSemesters = getBooleanRecord(container.lockedSemesters) || getBooleanRecord(rawTemplate.lockedSemesters) || {};
+  const summerSemesters = getBooleanRecord(container.summerSemesters) || getBooleanRecord(rawTemplate.summerSemesters) || {};
 
   return {
     degreeTemplate,
@@ -337,6 +341,8 @@ const normalizeImportedPlan = (value: unknown): ImportedPlan | null => {
     classificationChecked,
     classificationCredits,
     binaryStates,
+    lockedSemesters,
+    summerSemesters,
     exportDate: typeof value.exportDate === 'string' ? value.exportDate : undefined,
   };
 };
@@ -406,7 +412,10 @@ const transformDataToNodes = (
   onAddBonusCreditsCallback?: () => void,
   lockedSemestersState: Record<string, boolean> = {},
   onToggleLockCallback?: (semesterKey: string) => void,
-  searchQuery: string = ''
+  searchQuery: string = '',
+  summerSemestersState: Record<string, boolean> = {},
+  onToggleSummerCallback?: (semesterKey: string) => void,
+  onAddSummerSemesterCallbackParam?: () => void
 ): Node[] => {
   // --- BEGIN MORE BASIC DEBUG LOG ---
   if (import.meta.env.DEV) {
@@ -861,6 +870,7 @@ const transformDataToNodes = (
     data: {
       currentTemplate: template,
       allCourses: effectiveAllCourses,
+      summerSemesters: summerSemestersState,
     },
     draggable: false,
     selectable: false,
@@ -876,6 +886,7 @@ const transformDataToNodes = (
       currentTemplate: template,
       allCourses: effectiveAllCourses,
       grades: currentGrades,
+      summerSemesters: summerSemestersState,
     },
     draggable: false,
     selectable: false,
@@ -885,14 +896,22 @@ const transformDataToNodes = (
 
   // Calculate tabIndex for keyboard navigation through grade inputs
   let globalTabIndex = 1;
+  let nonSummerRegularCount = 0;
 
   semesterEntries.forEach(([semesterName, courseIds], semesterIndex) => {
     const semesterNumberForLayout = semesterIndex + 1;
     const semesterXPos = baseSemesterAreaStartX + (maxSemesterNum - semesterNumberForLayout) * (COLUMN_WIDTH + HORIZONTAL_SPACING_SEMESTER);
     const isLocked = Boolean(lockedSemestersState[semesterName]);
+    const isSemester0 = semesterName === SEMESTER_0_NAME || semesterName.includes('סמסטר 0');
+    const isSummer = !isSemester0 && Boolean(summerSemestersState[semesterName]);
+    if (!isSemester0 && !isSummer) {
+      nonSummerRegularCount += 1;
+    }
+    const effectiveSeasonNumber = isSemester0 ? 0 : nonSummerRegularCount;
 
     let semCredits = 0;
     let semHours = 0;
+    let summerMismatchCount = 0;
     for (const cid of courseIds) {
       if (cid === 'bonus_credits') {
         const bonusPts = classificationCreditsState?.['bonus_credits'] !== undefined ? classificationCreditsState['bonus_credits'] : 2.5;
@@ -904,8 +923,21 @@ const transformDataToNodes = (
         semCredits += typeof course.credits === 'number' ? course.credits : (parseFloat(String(course.credits)) || 0);
         const parsedH = parseCourseHours(course.hours, course._id, course.name);
         semHours += parsedH.total;
+        if (isSummer) {
+          const check = checkSeasonMismatch(course.semesters || course.semester, effectiveSeasonNumber, true);
+          if (check.isSummerMismatch) {
+            summerMismatchCount += 1;
+          }
+        }
       }
     }
+
+    const rowPitch = NODE_HEIGHT_COURSE + VERTICAL_SPACING_RULE;
+    const columnOutlineHeight = !isLocked
+      ? SEMESTER_TITLE_HEIGHT + courseIds.length * rowPitch + 134
+      : courseIds.length > 0
+      ? SEMESTER_TITLE_HEIGHT + (courseIds.length - 1) * rowPitch + 142
+      : SEMESTER_TITLE_HEIGHT + 12;
 
     flowNodes.push({
       id: `title-sem-${semesterNumberForLayout}`,
@@ -916,9 +948,13 @@ const transformDataToNodes = (
         semesterKey: semesterName,
         isEmpty: courseIds.length === 0,
         isLocked,
+        isSummer,
+        summerMismatchCount,
+        columnOutlineHeight,
         credits: semCredits,
         weeklyHours: semHours,
         onToggleLock: onToggleLockCallback,
+        onToggleSummer: onToggleSummerCallback,
         onRemoveSemester: onRemoveSemesterCallback,
         onAddBonusCredits: onAddBonusCreditsCallback,
         hasBonusCourse: courseIds.includes('bonus_credits'),
@@ -980,13 +1016,13 @@ const transformDataToNodes = (
           lockedSemestersState
         );
 
-        const semesterOrder = getSemesterOrderIndex(semesterName);
-        const academicSemesterNumber = (semesterOrder >= 0 && semesterOrder < 999) ? semesterOrder : semesterNumberForLayout;
-
-        const seasonMismatchInfo = checkSeasonMismatch(
-          courseData.semesters || courseData.semester,
-          academicSemesterNumber
-        );
+        const seasonMismatchInfo = courseId === 'bonus_credits'
+          ? { hasMismatch: false, isSummerMismatch: false }
+          : checkSeasonMismatch(
+              courseData.semesters || courseData.semester,
+              effectiveSeasonNumber,
+              isSummer
+            );
         
         const isSearchActive = searchQuery.trim().length > 0;
         const isSearchMatch = isSearchActive && matchesCourseQuery(searchQuery, courseData._id, courseData.name || courseId);
@@ -1010,6 +1046,7 @@ const transformDataToNodes = (
           offeredSemesters: (courseData.semesters || courseData.semester) as string[] | undefined,
           onBonusCreditsChange: onBonusCreditsChangeCallback,
           seasonMismatch: seasonMismatchInfo.hasMismatch,
+          isSummerMismatch: Boolean(seasonMismatchInfo.isSummerMismatch),
           seasonMismatchMessage: seasonMismatchInfo.message,
           isSemesterLocked: isLocked,
           isSearchMatch,
@@ -1052,7 +1089,10 @@ const transformDataToNodes = (
       id: ADD_SEMESTER_NODE_ID,
       type: 'addSemester',
       position: { x: HORIZONTAL_SPACING_SEMESTER / 2, y: currentContentY + SEMESTER_TITLE_HEIGHT },
-      data: { onAddSemester: onAddSemesterCallbackParam },
+      data: {
+        onAddSemester: onAddSemesterCallbackParam,
+        onAddSummerSemester: onAddSummerSemesterCallbackParam,
+      },
       draggable: false,
     });
   }
@@ -1177,6 +1217,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
   const [classificationChecked, setClassificationChecked] = useState<Record<string, boolean>>(initialClassificationCheckedState);
   const [classificationCredits, setClassificationCredits] = useState<Record<string, number>>({});
   const [lockedSemesters, setLockedSemesters] = useState<Record<string, boolean>>({});
+  const [summerSemesters, setSummerSemesters] = useState<Record<string, boolean>>({});
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
 
   const [showTemplateSelection, setShowTemplateSelection] = useState(false);
@@ -1215,6 +1256,8 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     classificationChecked?: Record<string, boolean>;
     classificationCredits?: Record<string, number>;
     binaryStates?: Record<string, boolean>;
+    lockedSemesters?: Record<string, boolean>;
+    summerSemesters?: Record<string, boolean>;
     exportDate?: string;
   } | null>(null);
 
@@ -1236,6 +1279,14 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       const next = { ...prev, [semesterKey]: !prev[semesterKey] };
       return next;
     });
+    setHasUserMadeChanges(true);
+  }, []);
+
+  const handleToggleSemesterSummer = useCallback((semesterKey: string) => {
+    setSummerSemesters(prev => ({
+      ...prev,
+      [semesterKey]: !prev[semesterKey],
+    }));
     setHasUserMadeChanges(true);
   }, []);
 
@@ -1309,6 +1360,34 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       };
     });
   }, []);
+
+  const handleAddSummerSemesterCallback = useCallback(() => {
+    if (!degreeTemplate || typeof degreeTemplate.semesters !== 'object') return;
+    const semesterKeys = Object.keys(degreeTemplate.semesters);
+    if (semesterKeys.length >= MAX_SEMESTERS) return;
+
+    const hebrewSemestersCount = semesterKeys.filter(k => !k.includes('0')).length;
+    const nextSemesterNum = hebrewSemestersCount + 1;
+    const nextSemesterName = `סמסטר ${numberToHebrewLetter(nextSemesterNum)}`;
+
+    setSelectedNodes([]);
+    setHasUserMadeChanges(true);
+    setDegreeTemplate(prevTemplate => {
+      if (!prevTemplate || typeof prevTemplate.semesters !== 'object') return prevTemplate;
+      if (Object.keys(prevTemplate.semesters).length >= MAX_SEMESTERS) return prevTemplate;
+      return {
+        ...prevTemplate,
+        semesters: {
+          ...prevTemplate.semesters,
+          [nextSemesterName]: []
+        }
+      };
+    });
+    setSummerSemesters(prev => ({
+      ...prev,
+      [nextSemesterName]: true,
+    }));
+  }, [degreeTemplate]);
 
   const handleAddSemester0Callback = useCallback(() => {
     setSelectedNodes([]); // Clear selection
@@ -1657,9 +1736,14 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         if (targetSemIdx === -1) targetSemIdx = regularStartIdx < semesterEntries.length ? regularStartIdx : 0;
       }
     } else if (courseObj) {
+      const courseSummerStatus = isOfferedInSummer(courseObj.semesters || courseObj.semester);
+      const avoidSummer = courseSummerStatus === false;
+
+      // First pass: find earliest unlocked semester where prereqs are MET (and avoid summer if not offered in summer)
       for (let idx = regularStartIdx; idx < semesterEntries.length; idx++) {
         const sKey = semesterEntries[idx][0];
         if (lockedSemesters[sKey]) continue; // Do not place in locked semesters
+        if (avoidSummer && summerSemesters[sKey]) continue;
         const st = checkPrerequisites(
           courseObj,
           idx + 1,
@@ -1670,6 +1754,25 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         if (st === 'MET') {
           targetSemIdx = idx;
           break;
+        }
+      }
+
+      // Fallback pass if every eligible unlocked semester was a summer semester
+      if (targetSemIdx === -1 && avoidSummer) {
+        for (let idx = regularStartIdx; idx < semesterEntries.length; idx++) {
+          const sKey = semesterEntries[idx][0];
+          if (lockedSemesters[sKey]) continue;
+          const st = checkPrerequisites(
+            courseObj,
+            idx + 1,
+            degreeTemplate.semesters,
+            allCoursesData,
+            classificationChecked
+          );
+          if (st === 'MET') {
+            targetSemIdx = idx;
+            break;
+          }
         }
       }
 
@@ -1732,7 +1835,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       return { ...prevTemplate, semesters: updatedSemesters };
     });
     setPendingHighlightCourseId(courseId);
-  }, [degreeTemplate, coursesInPlanFlatIds, nodes, allCoursesData, classificationChecked, lockedSemesters]);
+  }, [degreeTemplate, coursesInPlanFlatIds, nodes, allCoursesData, classificationChecked, lockedSemesters, summerSemesters]);
 
   const handleCloseRuleEditor = useCallback(() => {
     setEditingRule(null);
@@ -1952,6 +2055,8 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       classificationChecked,
       classificationCredits,
       binaryStates,
+      lockedSemesters,
+      summerSemesters,
       timestamp: Date.now(),
       exportDate: new Date().toISOString(),
       appVersion: '1.0.0', // You can update this as needed
@@ -1970,7 +2075,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     linkElement.setAttribute('href', dataUri);
     linkElement.setAttribute('download', exportFileDefaultName);
     linkElement.click();
-  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates]);
+  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, summerSemesters]);
 
   const handleImportPlan = useCallback((file: File) => {
     const reader = new FileReader();
@@ -2073,7 +2178,8 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
           classificationChecked,
           classificationCredits,
           binaryStates,
-          lockedSemesters
+          lockedSemesters,
+          summerSemesters
         ).then(() => {
           if (import.meta.env.DEV) {
             console.log("[DegreePlanView] Firestore save completed successfully");
@@ -2090,7 +2196,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         if (import.meta.env.DEV) {
           console.log("[DegreePlanView] Autosaving plan to local storage (no user logged in)...");
         }
-        savePlan(degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters);
+        savePlan(degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, summerSemesters);
         setSaveStatus('saved');
       }
     }, 1500);
@@ -2100,7 +2206,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         clearTimeout(autosaveTimeoutRef.current);
       }
     };
-  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, currentUser, authLoading, setSaveStatus, isLoading, isInitialLoad, hasUserMadeChanges]);
+  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, summerSemesters, currentUser, authLoading, setSaveStatus, isLoading, isInitialLoad, hasUserMadeChanges]);
 
   useEffect(() => {
     const loadInitialData = async () => {
@@ -2137,6 +2243,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         let classificationCreditsForProcessing: Record<string, number> = {};
         let binaryStatesForProcessing: Record<string, boolean> = {};
         let lockedSemestersForProcessing: Record<string, boolean> = {};
+        let summerSemestersForProcessing: Record<string, boolean> = {};
         let loadedFrom: 'firestore' | 'local' | 'default' = 'default';
 
         const countRegularCourses = (semMap?: Record<string, string[]>): number => {
@@ -2196,6 +2303,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
             classificationCreditsForProcessing = firestorePlan.classificationCredits || {};
             binaryStatesForProcessing = firestorePlan.binaryStates || {};
             lockedSemestersForProcessing = firestorePlan.lockedSemesters || {};
+            summerSemestersForProcessing = firestorePlan.summerSemesters || {};
           } else {
             if (import.meta.env.DEV) {
               console.log("[DegreePlanView] Initial Load: No plan found in Firestore for user. Loading default template.");
@@ -2213,6 +2321,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
             classificationCreditsForProcessing = {};
             binaryStatesForProcessing = {};
             lockedSemestersForProcessing = {};
+            summerSemestersForProcessing = {};
   
             if (templateForProcessing) {
               if (import.meta.env.DEV) {
@@ -2283,6 +2392,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
             classificationCreditsForProcessing = savedPlanData.classificationCredits || {};
             binaryStatesForProcessing = savedPlanData.binaryStates || {};
             lockedSemestersForProcessing = savedPlanData.lockedSemesters || {};
+            summerSemestersForProcessing = savedPlanData.summerSemesters || {};
           } else {
             if (import.meta.env.DEV) {
               console.log("[DegreePlanView] Initial Load: No valid plan found in local storage. Loading default template.");
@@ -2300,6 +2410,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
             classificationCreditsForProcessing = {};
             binaryStatesForProcessing = {};
             lockedSemestersForProcessing = {};
+            summerSemestersForProcessing = {};
           }
         }
   
@@ -2385,6 +2496,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         setClassificationCredits(classificationCreditsForProcessing);
         setBinaryStates(binaryStatesForProcessing);
         setLockedSemesters(lockedSemestersForProcessing);
+        setSummerSemesters(summerSemestersForProcessing);
         
         // Only show template selection if this is a first-time user with no saved plan
         if (loadedFrom === 'default' && !currentUser) {
@@ -2789,7 +2901,10 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         handleAddBonusCourseToSemester0,
         lockedSemesters,
         handleToggleSemesterLock,
-        searchQuery
+        searchQuery,
+        summerSemesters,
+        handleToggleSemesterSummer,
+        handleAddSummerSemesterCallback
       );
       const newEdges = transformDataToEdges(degreeTemplate, allCoursesData);
       if (import.meta.env.DEV) {
@@ -2817,6 +2932,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     handleClassificationCreditsChange, handleEditRule, handleDeleteRule, handleSyncRules, handleToggleCourseListEditorModal,
     handleRemoveSemesterCallback, handleBonusCreditsChange, handleAddBonusCourseToSemester0,
     lockedSemesters, handleToggleSemesterLock, searchQuery,
+    summerSemesters, handleToggleSemesterSummer, handleAddSummerSemesterCallback,
     setNodes, setEdges, isLoading, allTemplatesData, pendingHighlightCourseId
   ]);
 
@@ -2871,6 +2987,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     classificationCredits: Record<string, number>;
     binaryStates: Record<string, boolean>;
     lockedSemesters: Record<string, boolean>;
+    summerSemesters: Record<string, boolean>;
   }
 
   const undoStackRef = useRef<PlanHistorySnapshot[]>([]);
@@ -2896,6 +3013,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       classificationCredits: { ...classificationCredits },
       binaryStates: { ...binaryStates },
       lockedSemesters: { ...lockedSemesters },
+      summerSemesters: { ...summerSemesters },
     };
 
     const serialized = JSON.stringify(currentSnapshot);
@@ -2922,7 +3040,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     } catch {
       lastRecordedSnapshotRef.current = serialized;
     }
-  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, isLoading]);
+  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, summerSemesters, isLoading]);
 
   const handleUndo = useCallback(() => {
     if (undoStackRef.current.length === 0 || !degreeTemplate) return;
@@ -2935,6 +3053,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       classificationCredits: { ...classificationCredits },
       binaryStates: { ...binaryStates },
       lockedSemesters: { ...lockedSemesters },
+      summerSemesters: { ...summerSemesters },
     };
 
     redoStackRef.current.push(currentSnapshot);
@@ -2947,10 +3066,11 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     setClassificationCredits(previousSnapshot.classificationCredits);
     setBinaryStates(previousSnapshot.binaryStates);
     setLockedSemesters(previousSnapshot.lockedSemesters || {});
+    setSummerSemesters(previousSnapshot.summerSemesters || {});
 
     setCanUndo(undoStackRef.current.length > 0);
     setCanRedo(true);
-  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters]);
+  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, summerSemesters]);
 
   const handleRedo = useCallback(() => {
     if (redoStackRef.current.length === 0 || !degreeTemplate) return;
@@ -2963,6 +3083,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       classificationCredits: { ...classificationCredits },
       binaryStates: { ...binaryStates },
       lockedSemesters: { ...lockedSemesters },
+      summerSemesters: { ...summerSemesters },
     };
 
     undoStackRef.current.push(currentSnapshot);
@@ -2975,10 +3096,11 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     setClassificationCredits(nextSnapshot.classificationCredits);
     setBinaryStates(nextSnapshot.binaryStates);
     setLockedSemesters(nextSnapshot.lockedSemesters || {});
+    setSummerSemesters(nextSnapshot.summerSemesters || {});
 
     setCanUndo(true);
     setCanRedo(redoStackRef.current.length > 0);
-  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters]);
+  }, [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, summerSemesters]);
 
   // Keyboard shortcut listener: Ctrl+Z for undo, Ctrl+Y or Ctrl+Shift+Z for redo
   useEffect(() => {
@@ -3222,6 +3344,8 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       {}, // reset binaryStates
       currentGlobalRules // keep global rules
     );
+    setLockedSemesters({});
+    setSummerSemesters({});
     setShowTemplateSelection(false);
     // Trigger save
     setSaveStatus('saving');
@@ -3279,9 +3403,8 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
       slot.plan.binaryStates || {},
       currentGlobalRules
     );
-    if (slot.plan.lockedSemesters) {
-      setLockedSemesters(slot.plan.lockedSemesters);
-    }
+    setLockedSemesters(slot.plan.lockedSemesters || {});
+    setSummerSemesters(slot.plan.summerSemesters || {});
     setActiveSlotIdState(slot.id);
     showAlertMessage(`התוכנית נטענה בהצלחה מסלוט "${slot.name}"!`, 'success', 'טעינת גרסת תוכנית');
   }, [applyLoadedData, currentGlobalRules]);
@@ -3330,9 +3453,10 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
     classificationCredits,
     binaryStates,
     lockedSemesters,
+    summerSemesters,
     timestamp: Date.now(),
     lastSaved: new Date().toISOString(),
-  }), [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters]);
+  }), [degreeTemplate, grades, classificationChecked, classificationCredits, binaryStates, lockedSemesters, summerSemesters]);
 
   return (
     <div style={{ width: '100%', height: '100%' }}>
@@ -3760,7 +3884,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
               </span>
             </div>
             <span className="text-[11px] text-indigo-200 bg-indigo-900/60 px-1.5 py-0.5 rounded border border-indigo-700/50 whitespace-nowrap">
-              {selectedCourseSemesterInfo.semesterKey}
+              {summerSemesters[selectedCourseSemesterInfo.semesterKey] ? `☀️ ${selectedCourseSemesterInfo.semesterKey} (קיץ)` : selectedCourseSemesterInfo.semesterKey}
             </span>
 
             <div className="flex items-center gap-1">
@@ -3835,14 +3959,27 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
           <Background variant={BackgroundVariant.Dots} gap={12} size={1} />
         </ReactFlow>
       </ReactFlowProvider>
-      <CourseSelectionModal
-        isOpen={isModalOpen}
-        onClose={handleCloseModal}
-        courses={availableCoursesForModal}
-        onSelectCourse={handleSelectCourseFromModal}
-        semesterNumber={semesterToAddCourseTo}
-        alreadyTakenCourses={alreadyTakenCoursesForModal}
-      />
+      {(() => {
+        let targetSemesterKeyForModal: string | null = null;
+        if (semesterToAddCourseTo !== null && degreeTemplate?.semesters) {
+          const sortedEntries = sortSemesterEntries(Object.entries(degreeTemplate.semesters));
+          if (semesterToAddCourseTo > 0 && semesterToAddCourseTo <= sortedEntries.length) {
+            targetSemesterKeyForModal = sortedEntries[semesterToAddCourseTo - 1][0];
+          }
+        }
+        return (
+          <CourseSelectionModal
+            isOpen={isModalOpen}
+            onClose={handleCloseModal}
+            courses={availableCoursesForModal}
+            onSelectCourse={handleSelectCourseFromModal}
+            semesterNumber={semesterToAddCourseTo}
+            semesterName={targetSemesterKeyForModal}
+            isSummerSemester={Boolean(targetSemesterKeyForModal && summerSemesters[targetSemesterKeyForModal])}
+            alreadyTakenCourses={alreadyTakenCoursesForModal}
+          />
+        );
+      })()}
       {courseDetailModalData && courseDetailModalData.course && (
         <CourseDetailModal
           isOpen={!!courseDetailModalData}
@@ -3949,6 +4086,7 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
         allCourses={allCoursesData}
         grades={grades}
         lockedSemesters={lockedSemesters}
+        summerSemesters={summerSemesters}
         classificationCredits={classificationCredits}
         classificationChecked={classificationChecked}
         globalRules={currentGlobalRules}
@@ -3973,6 +4111,16 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
                 console.log(`DegreePlanView: Remaining semesters:`, Object.keys(updatedSemesters));
               }
               return newTemplate;
+            });
+            setSummerSemesters(prev => {
+              const next = { ...prev };
+              delete next[semesterToDelete];
+              return next;
+            });
+            setLockedSemesters(prev => {
+              const next = { ...prev };
+              delete next[semesterToDelete];
+              return next;
             });
           }
           setShowDeleteSemesterConfirm(false);
@@ -4029,12 +4177,16 @@ function DegreePlanView({ allTemplatesData }: DegreePlanViewProps) {
             setClassificationChecked(importData.classificationChecked || {});
             setClassificationCredits(importData.classificationCredits || {});
             setBinaryStates(importData.binaryStates || {});
+            setLockedSemesters(importData.lockedSemesters || {});
+            setSummerSemesters(importData.summerSemesters || {});
             savePlan(
               importData.degreeTemplate,
               importData.grades || {},
               importData.classificationChecked || {},
               importData.classificationCredits || {},
-              importData.binaryStates || {}
+              importData.binaryStates || {},
+              importData.lockedSemesters || {},
+              importData.summerSemesters || {}
             );
             
             showAlertMessage(`התוכנית "${importData.degreeTemplate?.name || 'לא ידוע'}" יובאה בהצלחה!`, 'success');

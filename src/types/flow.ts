@@ -26,6 +26,7 @@ export interface CourseNodeData {
   highlightHop?: number;
   onBonusCreditsChange?: (credits: number) => void;
   seasonMismatch?: boolean;
+  isSummerMismatch?: boolean;
   seasonMismatchMessage?: string;
   isSemesterLocked?: boolean;
   isSearchMatch?: boolean;
@@ -118,6 +119,7 @@ export interface AddCourseNodeData {
 
 export interface AddSemesterNodeData {
   onAddSemester: () => void;
+  onAddSummerSemester?: () => void;
   [key: string]: unknown; // Use unknown instead of any
 }
 
@@ -126,9 +128,13 @@ export interface SemesterTitleNodeData {
   semesterKey: string;
   isEmpty: boolean;
   isLocked?: boolean;
+  isSummer?: boolean;
+  summerMismatchCount?: number;
+  columnOutlineHeight?: number;
   credits?: number;
   weeklyHours?: number;
   onToggleLock?: (semesterKey: string) => void;
+  onToggleSummer?: (semesterKey: string) => void;
   onRemoveSemester?: (semesterKey: string) => void;
   onAddBonusCredits?: () => void;
   hasBonusCourse?: boolean;

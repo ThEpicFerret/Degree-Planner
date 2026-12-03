@@ -11,6 +11,7 @@ export interface FirestorePlanDocument {
   classificationCredits?: Record<string, number>;
   binaryStates?: Record<string, boolean>;
   lockedSemesters?: Record<string, boolean>;
+  summerSemesters?: Record<string, boolean>;
   lastSaved?: Timestamp; // Firestore Timestamp for server-side timestamping
 }
 
@@ -41,7 +42,8 @@ export const savePlanToFirestore = async (
   classificationChecked: Record<string, boolean>,
   classificationCredits: Record<string, number>,
   binaryStates: Record<string, boolean>,
-  lockedSemesters?: Record<string, boolean>
+  lockedSemesters?: Record<string, boolean>,
+  summerSemesters?: Record<string, boolean>
 ): Promise<void> => {
   if (!userId || !db) {
     return;
@@ -73,6 +75,7 @@ export const savePlanToFirestore = async (
     classificationCredits,
     binaryStates,
     lockedSemesters,
+    summerSemesters: summerSemesters || {},
     lastSaved: Timestamp.now(), // Use Firestore server timestamp
   };
 

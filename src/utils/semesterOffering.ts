@@ -49,17 +49,38 @@ export const getSemesterOfferingInfo = (semesters?: unknown): SemesterOfferingIn
 };
 
 /**
+ * Returns whether a course is offered in the summer semester:
+ * - true: explicitly offered in summer
+ * - false: offering seasons are known (winter/spring), and NOT offered in summer
+ * - null: no offering season data available (e.g. classification exams / synthetic courses)
+ */
+export function isOfferedInSummer(offeredSemesters: unknown): boolean | null {
+  const list = Array.isArray(offeredSemesters)
+    ? offeredSemesters.filter((x): x is string => typeof x === 'string')
+    : typeof offeredSemesters === 'string'
+    ? [offeredSemesters]
+    : [];
+  const set = new Set(list.map(normalizeSemesterName).filter(Boolean));
+  if (set.size === 0) return null;
+  return set.has('summer');
+}
+
+/**
  * Checks if a course placed in a specific semester has an offering season mismatch.
  * In the Technion academic year:
- * - Odd semesters (1, 3, 5, 7, 9...) are Winter semesters (סמסטר חורף).
- * - Even semesters (2, 4, 6, 8, 10...) are Spring semesters (סמסטר אביב).
+ * - Odd regular semesters (1, 3, 5, 7, 9...) are Winter semesters (סמסטר חורף).
+ * - Even regular semesters (2, 4, 6, 8, 10...) are Spring semesters (סמסטר אביב).
+ * - Optional Summer semesters (סמסטר קיץ) require courses offered in summer.
  * - Semester 0 is exemptions/prior studies, where seasonality does not apply.
  */
 export function checkSeasonMismatch(
   offeredSemesters: unknown,
-  semesterNumber: number // 1 = סמסטר א', 2 = סמסטר ב', etc. (0 = סמסטר 0)
-): { hasMismatch: boolean; message?: string } {
-  if (semesterNumber <= 0 || semesterNumber >= 999) return { hasMismatch: false };
+  semesterNumber: number, // 1 = 1st regular sem (Winter), 2 = 2nd regular sem (Spring), etc. (0 = סמסטר 0)
+  isSummerSemester: boolean = false
+): { hasMismatch: boolean; isSummerMismatch?: boolean; message?: string } {
+  if (!isSummerSemester && (semesterNumber <= 0 || semesterNumber >= 999)) {
+    return { hasMismatch: false, isSummerMismatch: false };
+  }
 
   const list = Array.isArray(offeredSemesters)
     ? offeredSemesters.filter((x): x is string => typeof x === 'string')
@@ -69,14 +90,41 @@ export function checkSeasonMismatch(
   const set = new Set(list.map(normalizeSemesterName).filter(Boolean));
   const w = set.has('winter');
   const s = set.has('spring');
+  const su = set.has('summer');
+
+  if (!w && !s && !su) {
+    return { hasMismatch: false, isSummerMismatch: false };
+  }
+
+  if (isSummerSemester) {
+    if (!su) {
+      const offeredLabel = w && s ? 'חורף ואביב' : w ? 'חורף בלבד' : 'אביב בלבד';
+      return {
+        hasMismatch: true,
+        isSummerMismatch: true,
+        message: `אי-התאמה לסמסטר קיץ: הקורס אינו מוצע בקיץ (${offeredLabel})`,
+      };
+    }
+    return { hasMismatch: false, isSummerMismatch: false };
+  }
 
   const isWinterSemester = semesterNumber % 2 !== 0; // 1, 3, 5, 7, 9...
   const isSpringSemester = semesterNumber % 2 === 0;  // 2, 4, 6, 8, 10...
+
+  // Course is summer only, but placed in a regular (winter/spring) semester
+  if (su && !w && !s) {
+    return {
+      hasMismatch: true,
+      isSummerMismatch: false,
+      message: 'אי-התאמה לעונת ההוראה: הקורס ניתן בקיץ בלבד, אך ממוקם בסמסטר רגיל',
+    };
+  }
 
   // Course is winter only, but placed in a spring semester
   if (w && !s && isSpringSemester) {
     return {
       hasMismatch: true,
+      isSummerMismatch: false,
       message: 'אי-התאמה לעונת ההוראה: הקורס ניתן בחורף בלבד, אך ממוקם בסמסטר אביב (סמסטר זוגי)',
     };
   }
@@ -85,10 +133,11 @@ export function checkSeasonMismatch(
   if (s && !w && isWinterSemester) {
     return {
       hasMismatch: true,
+      isSummerMismatch: false,
       message: 'אי-התאמה לעונת ההוראה: הקורס ניתן באביב בלבד, אך ממוקם בסמסטר חורף (סמסטר אי-זוגי)',
     };
   }
 
-  return { hasMismatch: false };
+  return { hasMismatch: false, isSummerMismatch: false };
 }
 

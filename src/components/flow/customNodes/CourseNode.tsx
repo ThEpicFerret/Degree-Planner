@@ -164,6 +164,11 @@ const CourseNode = ({ data, selected, dragging }: NodeProps<RFNode<CourseNodeDat
       : 'אחד או יותר מקדמי החובה נלקחים בסמסטר מאוחר יותר';
   }
 
+  // Summer semester mismatch: prominent red lining outline on the course card
+  if (data.isSummerMismatch) {
+    statusBorderColor = '!border-red-500 dark:!border-red-400 !border-2 ring-2 ring-red-500/80 dark:ring-red-400/80 shadow-[0_0_14px_rgba(239,68,68,0.45)]';
+  }
+
   const highlightRole = data.highlightRole;
   let haloClasses = '';
 
@@ -268,14 +273,22 @@ const CourseNode = ({ data, selected, dragging }: NodeProps<RFNode<CourseNodeDat
             </span>
           ) : null}
           <div className="flex items-center gap-1 shrink-0">
-            {data.seasonMismatch && (
+            {data.isSummerMismatch ? (
+              <span
+                className="text-[10px] font-extrabold px-1.5 py-0.5 rounded bg-red-600 text-white border border-red-700 shadow-sm leading-none flex items-center gap-0.5 cursor-help"
+                title={data.seasonMismatchMessage || 'הקורס אינו מוצע בסמסטר קיץ'}
+              >
+                <span>לא בקיץ</span>
+                <span>!</span>
+              </span>
+            ) : data.seasonMismatch ? (
               <span 
                 className="text-[12px] font-black px-1.5 py-0.5 rounded bg-red-600 text-white border border-red-700 shadow-sm leading-none flex items-center justify-center cursor-help animate-pulse"
                 title={data.seasonMismatchMessage || 'אי-התאמה לעונת ההוראה: הקורס אינו מוצע בסמסטר זה'}
               >
                 !
               </span>
-            )}
+            ) : null}
             <SemesterOfferingBadge semesters={data.offeredSemesters} compact />
           </div>
         </div>
